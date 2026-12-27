@@ -27,3 +27,9 @@ artifacts/*
 .DS_Store
 Thumbs.db
 artifacts/*.joblib
+# MLflow
+mlflow.db
+mlflow.db-journal
+mlflow.db-wal
+mlflow.db-shm
+mlruns/
