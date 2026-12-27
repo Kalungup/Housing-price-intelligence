@@ -1,64 +1,108 @@
 
+import numpy as np
 import pandas as pd
+import shap
 
 
 def explain_prediction(model, property_data: dict) -> dict:
     """
-    Explain one prediction using the fitted linear regression pipeline.
+    Explain an individual Random Forest prediction using SHAP.
 
-    Returns the prediction, intercept and contribution
-    of every transformed feature.
+    Groups transformed features back into their original
+    input features and returns the strongest contributors.
     """
 
-    # Convert the incoming property to a DataFrame
+    # 1. Convert input into a DataFrame
     input_data = pd.DataFrame([property_data])
 
-    # Get the fitted preprocessing and regression steps
+    # 2. Access fitted pipeline components
     preprocessor = model.named_steps["preprocessor"]
-    regressor = model.named_steps["regressor"]
+    regressor = model.named_steps["model"]
 
-    # Apply the same preprocessing used during model training
+    # 3. Apply the fitted preprocessing
     transformed_data = preprocessor.transform(input_data)
 
-    # Convert sparse matrices to dense arrays if necessary
     if hasattr(transformed_data, "toarray"):
         transformed_data = transformed_data.toarray()
 
-    # Obtain the transformed feature names
+    # 4. Get transformed feature names
     feature_names = preprocessor.get_feature_names_out()
 
-    # Get the fitted regression coefficients
-    coefficients = regressor.coef_
+    # 5. Calculate SHAP values
+    explainer = shap.TreeExplainer(regressor)
+    shap_values = explainer.shap_values(transformed_data)
 
-    # Calculate each feature's contribution
-    contributions = transformed_data[0] * coefficients
+    baseline = float(
+        np.asarray(explainer.expected_value).squeeze()
+    )
 
-    # Calculate the model intercept
-    intercept = float(regressor.intercept_)
+    contributions = np.asarray(shap_values)[0]
 
-    # Reconstruct the prediction
-    predicted_price = intercept + contributions.sum()
+    # 6. Group transformed columns by original feature
+    grouped_contributions = {}
 
-    # Build an explanation for the API
+    for feature, contribution in zip(
+        feature_names, contributions
+    ):
+        original_feature = str(feature)
+
+        # Remove numerical transformer prefix
+        if original_feature.startswith("numerical__"):
+            original_feature = original_feature.replace(
+                "numerical__", "", 1
+            )
+
+        # Remove categorical transformer prefix
+        elif original_feature.startswith("categorical__"):
+            original_feature = original_feature.replace(
+                "categorical__", "", 1
+            )
+
+            # Group all ZIP-code dummy variables
+            if original_feature.startswith("zipcode_"):
+                original_feature = "zipcode"
+
+        grouped_contributions[original_feature] = (
+            grouped_contributions.get(original_feature, 0.0)
+            + float(contribution)
+        )
+
+    # 7. Build grouped contribution list
     feature_contributions = [
         {
-            "feature": str(feature),
-            "contribution_sek": round(float(contribution), 2)
+            "feature": feature,
+            "contribution_usd": round(value, 2)
         }
-        for feature, contribution in zip(
-            feature_names,
-            contributions
-        )
+        for feature, value in grouped_contributions.items()
     ]
 
-    # Sort from largest positive to most negative contribution
-    feature_contributions.sort(
-        key=lambda item: item["contribution_sek"],
+    # 8. Separate positive and negative contributions
+    positive_contributions = [
+        item for item in feature_contributions
+        if item["contribution_usd"] > 0
+    ]
+
+    negative_contributions = [
+        item for item in feature_contributions
+        if item["contribution_usd"] < 0
+    ]
+
+    positive_contributions.sort(
+        key=lambda item: item["contribution_usd"],
         reverse=True
     )
 
+    negative_contributions.sort(
+        key=lambda item: item["contribution_usd"]
+    )
+
+    # 9. Generate prediction using the complete pipeline
+    prediction = float(model.predict(input_data)[0])
+
+    # 10. Return explanation
     return {
-        "predicted_price_sek": round(float(predicted_price), 2),
-        "baseline_sek": round(intercept, 2),
-        "contributions": feature_contributions
+        "predicted_price_usd": round(prediction, 2),
+        "baseline_usd": round(baseline, 2),
+        "top_positive_contributors": positive_contributions[:5],
+        "top_negative_contributors": negative_contributions[:5]
     }

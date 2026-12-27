@@ -1,0 +1,13 @@
+{
+    "model_name": "Tuned Random Forest Regressor",
+    "mae": 68497.9124837165,
+    "rmse": 128698.9825774462,
+    "r2": 0.8809312404668503,
+    "best_parameters": {
+        "model__max_depth": 20,
+        "model__max_features": 0.5,
+        "model__min_samples_leaf": 1,
+        "model__min_samples_split": 3,
+        "model__n_estimators": 443
+    }
+}

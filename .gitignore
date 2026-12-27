@@ -33,3 +33,6 @@ mlflow.db-journal
 mlflow.db-wal
 mlflow.db-shm
 mlruns/
+# Trained machine learning models
+src/models/*.joblib
+src/models/*.pkl

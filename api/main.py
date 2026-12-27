@@ -1,51 +1,61 @@
 
 from contextlib import asynccontextmanager
+import time
+import uuid
 
 import pandas as pd
 from fastapi import FastAPI, Request
 
 from src.models.predict import load_model
 from api.schemas import PropertyInput, PredictionResponse
-from src.explainability.explanations import explain_prediction
-
-import logging
-import time
-import uuid
-
 from src.monitoring.logging_config import (
     configure_logging,
     get_logger
 )
+from src.explainability.explanations import explain_prediction
+
+
+# Configure application logging
 configure_logging()
 logger = get_logger(__name__)
 
+
+# Load the model once when the API starts
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Load the model once when the API starts
     app.state.model = load_model()
+
+    logger.info("model_loaded successfully")
 
     yield
 
     # Clean up when the API shuts down
     app.state.model = None
+    logger.info("model_unloaded")
 
 
+# Initialize FastAPI application
 app = FastAPI(
-    title="Stockholm Housing Price Intelligence API",
-    description="An ML-powered housing price prediction service.",
+    title="King County House Price Prediction API",
+    description=(
+        "An ML-powered house price prediction service "
+        "trained on King County housing data."
+    ),
     version="1.0.0",
     lifespan=lifespan
 )
 
 
+# Home endpoint
 @app.get("/")
 def home():
     return {
-        "message": "Stockholm Housing Price Intelligence API",
+        "message": "King County House Price Prediction API",
         "status": "running"
     }
 
 
+# Health check endpoint
 @app.get("/health")
 def health(request: Request):
     return {
@@ -54,6 +64,7 @@ def health(request: Request):
     }
 
 
+# House price prediction endpoint
 @app.post(
     "/predict",
     response_model=PredictionResponse
@@ -64,21 +75,27 @@ def predict_property(
 ):
     model = request.app.state.model
 
+    # Convert input data into a DataFrame
     input_data = pd.DataFrame(
         [property_data.model_dump()]
     )
 
+    # Generate prediction
     prediction = model.predict(input_data)[0]
 
+    # Log prediction event
     logger.info(
         "prediction_generated request_id=%s",
         request.state.request_id
     )
 
+    # Return prediction in USD
     return PredictionResponse(
-        predicted_price_sek=round(float(prediction), 2)
+        predicted_price_usd=round(float(prediction), 2)
     )
 
+
+# Individual house price explanation endpoint
 @app.post("/explain")
 def explain_property(
     property_data: PropertyInput,
@@ -86,18 +103,22 @@ def explain_property(
 ):
     model = request.app.state.model
 
+    # Generate SHAP explanation
     explanation = explain_prediction(
         model,
         property_data.model_dump()
     )
 
+    # Log explanation event
     logger.info(
         "explanation_generated request_id=%s",
         request.state.request_id
-        )   
+    )
 
     return explanation
 
+
+# Request monitoring middleware
 @app.middleware("http")
 async def monitor_requests(request: Request, call_next):
 
@@ -112,11 +133,15 @@ async def monitor_requests(request: Request, call_next):
         response = await call_next(request)
 
         # Calculate processing time in milliseconds
-        duration_ms = (time.perf_counter() - start_time) * 1000
+        duration_ms = (
+            time.perf_counter() - start_time
+        ) * 1000
 
         # Attach monitoring information to the response
         response.headers["X-Request-ID"] = request_id
-        response.headers["X-Process-Time-Ms"] = f"{duration_ms:.2f}"
+        response.headers["X-Process-Time-Ms"] = (
+            f"{duration_ms:.2f}"
+        )
 
         # Log according to HTTP status
         log_message = (
@@ -134,15 +159,19 @@ async def monitor_requests(request: Request, call_next):
 
         if response.status_code >= 500:
             logger.error(log_message, *log_args)
+
         elif response.status_code >= 400:
             logger.warning(log_message, *log_args)
+
         else:
             logger.info(log_message, *log_args)
 
         return response
 
     except Exception:
-        duration_ms = (time.perf_counter() - start_time) * 1000
+        duration_ms = (
+            time.perf_counter() - start_time
+        ) * 1000
 
         logger.exception(
             "request_failed request_id=%s method=%s "
